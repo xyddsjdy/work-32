@@ -104,6 +104,14 @@ git cat-file -s HEAD:app/src/main/res/raw/key_c4.wav   # 44144
 | 11 | 慢速练习 | 速度单选「原速/半速」，半速把每个事件的起止偏移 ×2（`speed=2.0`），**不改 SoundPool rate**，音高不变；播放中改速度会先停播并提示重按播放 | 半速实测：C4 0/1600、E4 0/1000、G4 0/1400、C#4 2000/2700、D4 2800/3400、C5 4000/5800；第 4 秒截图 C5 蓝亮，状态「播放中…半速」 |
 | 12 | 停止再播 / 释放 | 播放中按停止：`removeCallbacksAndMessages(null)` 取消待触发事件 + 停全部 stream + 清亮键；再次播放从头开始；`onDestroy` 释放 SoundPool 与 IO 线程 | 实测原速播到 1.2s 按停止：日志 `回放停止：已停音并取消待触发事件`，之后 4 秒无 D4/C5 起音，界面无亮键；状态「已停止：声音与待触发事件已清除」 |
 
+### 质量审查 3 条边界的处理（本轮修复）
+
+| 审查定位 | 原问题 | 改法 | 实测证据 |
+| --- | --- | --- | --- |
+| `MainActivity.java:95` | 旋转后 `NoteRecorder` 重建、`lastTake` 置空，录制内容与待保存作品丢失 | `onSaveInstanceState` 把「待保存事件（`音名\u0001start\u0001end` 逐条编码）+ 选中作品名 + 状态文案」写进 Bundle；若当时在录制，先按正常流程收尾（补 `endMs`、排序）再存；`onCreate` 先按作品名 `refreshWorks`，再 `restoreRecordingState` 解回事件并恢复提示 | 录制 3 个音（C4/E4/G4）→ 转屏再转回 → 状态仍是「录制完成：3 个音符 · 1.4 秒」→ 保存成功，`files/works/作品-1223-002923.json` 内含 3 条事件（C4 543–581、E4 995–1006、G4 1405–1412） |
+| `MainActivity.java:411` | 读盘时切速度：`playbackPending=true` 已置、`onSpeedChanged` 只在 `isPlaying()` 时处理，票据作废、回调被丢、pending 不清 → 界面卡在「正在读取演奏事件…」 | `onSpeedChanged` 改为 `if (playbackPending || playback.isPlaying())`，同时清 `playbackPending` 并停播 | 载入 30 万事件的作品（14 MB）后按播放并立刻点「半速」：状态显示「速度已切换为半速，请重新按播放」，不再停留在加载中 |
+| `WorkRepository.java:183` | `shutdown()` 只 `shutdownNow()`，已开始的读盘仍会 `post` 回调，触碰旧页面视图 | 新增 `volatile boolean closed`，`shutdown()` 先置位；`post()` 在投递前与真正执行前各校验一次，关闭后直接丢弃 | 读盘中按返回退出：日志 `作品已读取：bigwork，事件数=300000` 之后紧跟 `仓库已关闭，丢弃过期回调`，无 `FATAL`，进程正常回到桌面 |
+
 ## 四、自测步骤与观察到的结果
 
 测试机型：Android 模拟器 AVD `work31_test`（API 34，1080×2400，density 420）。
@@ -122,6 +130,12 @@ git cat-file -s HEAD:app/src/main/res/raw/key_c4.wav   # 44144
    - 实测：`作品-1222-231530.json` 4 个事件（1 个 1.4s 长音 + C4→D4→E4 滑奏），回放日志 `起=667/2486/2682/3033`。
 5. **重启应用后试听**：`adb shell am force-stop` 后重新启动，Spinner 仍列出两段作品，选中后播放可完整重放（C4 蓝亮，状态「播放中：作品-1222-231530·原速」）。
 6. **空录制保护**：开始录制后立刻结束 → 提示「这次没有录到音符，请重试（上一次作品保持不变）」，磁盘无新文件，原两段作品仍在。
+7. **旋转不丢录制结果**：录制 C4/E4/G4 三个音并结束 → `settings put system user_rotation 1` 转横屏 → 转回竖屏。
+   - 观察：转回后状态仍是「录制完成：3 个音符」，选中作品保持原值，按「保存作品 → 保存」成功。
+   - 实测：`files/works/作品-1223-002923.json` = `{"version":1,"name":"作品-1223-002923",...,"events":[{"note":"C4","startMs":543,"endMs":581},{"note":"E4","startMs":995,"endMs":1006},{"note":"G4","startMs":1405,"endMs":1412}]}`。
+8. **加载中切速度 / 加载中退出页面**：放入 30 万事件的作品（14 MB）后按「播放」，分别立刻点「半速」、立刻按返回。
+   - 观察：切速度后状态「速度已切换为半速，请重新按播放」（不再是加载中）；退出后进程正常结束、无崩溃。
+   - 实测日志：`作品已读取：bigwork，事件数=300000` → `仓库已关闭，丢弃过期回调`；`mCurrentFocus` 回到桌面启动器。
 
 ## 五、测试与静态检查结果
 
@@ -134,8 +148,9 @@ git cat-file -s HEAD:app/src/main/res/raw/key_c4.wav   # 44144
 
 ## 六、实现约定与边界
 
-- 录制/回放互斥：录制中点播放会提示先结束录制；播放中改速度会停播并提示重新按播放。
-- 切后台（`onStop`）：停回放 + 若在录制则补时结束（不弹保存框）+ 清触点 + `stopAll()`；`onDestroy` 释放 SoundPool 与 IO executor。
+- 录制/回放互斥：录制中点播放会提示先结束录制；播放中改速度会停播并提示重新按播放；**读盘阶段改速度同样会清掉 pending 状态**，不会卡在「正在读取演奏事件…」。
+- 旋转（界面重建）：`onSaveInstanceState` 先给进行中的录制收尾并保存事件，再连同选中作品、状态文案一起写入 Bundle；`onCreate` 解回后仍可保存这段演奏，状态为「界面已重建：录制收尾并保留 N 个音符，可继续保存」或原「录制完成…」文案。
+- 切后台（`onStop`）：停回放 + 若在录制则补时结束（不弹保存框）+ 清触点 + `stopAll()`；`onDestroy` 释放 SoundPool 与 IO executor，并给 `WorkRepository` 置失效标记，读盘回调不再投递到已销毁的页面。
 - 每个音自然衰减 2 秒；提前抬手用 `stop(streamId)` 截断，回放中的 open 事件按 2 秒兜底停音。
 - 作品文件名做了非法字符替换，重名覆盖前会提示。
 - 键位与音高来自 `assets/keys.json`（`s` 表示升号，如 `key_cs4.wav` = C#4），资源缺失时该键置灰而不是崩溃。

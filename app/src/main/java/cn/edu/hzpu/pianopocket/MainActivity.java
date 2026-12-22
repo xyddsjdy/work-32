@@ -73,6 +73,12 @@ public class MainActivity extends AppCompatActivity implements PianoView.Listene
     /** 是否有一个已发起、还在读盘的播放请求（用于切后台时给出提示） */
     private boolean playbackPending;
 
+    private static final String KEY_LAST_TAKE = "state_last_take";
+    private static final String KEY_WAS_RECORDING = "state_was_recording";
+    private static final String KEY_SELECTED_WORK = "state_selected_work";
+    private static final String KEY_STATUS_TEXT = "state_status_text";
+    private static final String TAKE_SEPARATOR = "\u0001";
+
     private final ExecutorService phraseExecutor = Executors.newSingleThreadExecutor(task -> {
         Thread thread = new Thread(task, "sample-phrase-io");
         thread.setDaemon(true);
@@ -100,7 +106,87 @@ public class MainActivity extends AppCompatActivity implements PianoView.Listene
         bindViews();
         createSoundBank();
         playback = new PlaybackController(soundBank, this);
-        refreshWorks(null);
+        // 旋转/重建时按保存的名称重新选中作品，再恢复录制结果与状态文案
+        refreshWorks(savedInstanceState == null
+                ? null : savedInstanceState.getString(KEY_SELECTED_WORK));
+        restoreRecordingState(savedInstanceState);
+    }
+
+    /** 把上一份界面状态里的录音结果与提示恢复回来，避免旋转后作品丢失。 */
+    private void restoreRecordingState(@Nullable Bundle state) {
+        if (state == null) {
+            return;
+        }
+        ArrayList<String> encoded = state.getStringArrayList(KEY_LAST_TAKE);
+        if (encoded != null && !encoded.isEmpty()) {
+            List<NoteEvent> restored = new ArrayList<>(encoded.size());
+            for (String raw : encoded) {
+                NoteEvent event = decodeEvent(raw);
+                if (event != null) {
+                    restored.add(event);
+                }
+            }
+            lastTake = restored;
+        }
+        if (state.getBoolean(KEY_WAS_RECORDING, false)) {
+            setStatus(getString(R.string.status_rotated_kept, lastTake.size()));
+            Log.i(TAG, "界面重建：录制已收尾并保留 " + lastTake.size() + " 个事件");
+            return;
+        }
+        String status = state.getString(KEY_STATUS_TEXT);
+        if (status != null) {
+            setStatus(status);
+        }
+    }
+
+    /**
+     * 旋转前把“待保存的录音 + 选中作品 + 状态文案”存进 Bundle。
+     * 正在录制时先按正常流程收尾（补齐 endMs、排序），保证重建后仍能保存这段演奏。
+     */
+    @Override
+    protected void onSaveInstanceState(@NonNull Bundle outState) {
+        super.onSaveInstanceState(outState);
+        boolean wasRecording = recorder.isRecording();
+        if (wasRecording) {
+            uiHandler.removeCallbacks(recordTick);
+            List<NoteEvent> take = recorder.finish();
+            updateRecordButton();
+            if (!take.isEmpty()) {
+                lastTake = take;
+                Log.i(TAG, "界面重建前结束录制：事件数=" + take.size());
+            }
+        }
+        outState.putBoolean(KEY_WAS_RECORDING, wasRecording && !lastTake.isEmpty());
+        outState.putStringArrayList(KEY_LAST_TAKE, encodeEvents(lastTake));
+        outState.putString(KEY_SELECTED_WORK, getSelectedWorkName());
+        outState.putString(KEY_STATUS_TEXT, statusView.getText().toString());
+    }
+
+    @NonNull
+    private static ArrayList<String> encodeEvents(@NonNull List<NoteEvent> events) {
+        ArrayList<String> encoded = new ArrayList<>(events.size());
+        for (NoteEvent event : events) {
+            encoded.add(event.getNote() + TAKE_SEPARATOR + event.getStartMs()
+                    + TAKE_SEPARATOR + event.getEndMs());
+        }
+        return encoded;
+    }
+
+    @Nullable
+    private static NoteEvent decodeEvent(@Nullable String raw) {
+        if (raw == null) {
+            return null;
+        }
+        String[] parts = raw.split(TAKE_SEPARATOR, -1);
+        if (parts.length != 3) {
+            return null;
+        }
+        try {
+            return new NoteEvent(parts[0], Long.parseLong(parts[1]), Long.parseLong(parts[2]));
+        } catch (NumberFormatException error) {
+            Log.w(TAG, "忽略无法解析的录音事件：" + raw, error);
+            return null;
+        }
     }
 
     private void bindViews() {
@@ -409,8 +495,10 @@ public class MainActivity extends AppCompatActivity implements PianoView.Listene
     }
 
     private void onSpeedChanged() {
-        if (playback.isPlaying()) {
+        // 读盘阶段票据已被作废，若不清 pending，界面会一直停在「加载中」
+        if (playbackPending || playback.isPlaying()) {
             playGuard.invalidate();
+            playbackPending = false;
             playback.stop();
             setStatus(getString(R.string.status_speed_changed, speedLabel()));
         }

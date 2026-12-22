@@ -49,6 +49,8 @@ public final class WorkRepository {
 
     private final File directory;
     private final Handler mainHandler = new Handler(Looper.getMainLooper());
+    /** 页面销毁后置为 true，之后所有回调一律丢弃。 */
+    private volatile boolean closed;
     private final ExecutorService ioExecutor = Executors.newSingleThreadExecutor(task -> {
         Thread thread = new Thread(task, "work-repository-io");
         thread.setDaemon(true);
@@ -141,10 +143,6 @@ public final class WorkRepository {
         });
     }
 
-    public void shutdown() {
-        ioExecutor.shutdownNow();
-    }
-
     @NonNull
     private static String fileNameOf(@NonNull String name) {
         return name + FILE_SUFFIX;
@@ -180,9 +178,31 @@ public final class WorkRepository {
         }
     }
 
+    /** 页面销毁时调用：先标记失效，再中断排队中的 IO。 */
+    public void shutdown() {
+        closed = true;
+        ioExecutor.shutdownNow();
+    }
+
+    /**
+     * 页面销毁后仓库即失效：已在读盘的线程可能刚好跑完，此时直接丢弃回调，
+     * 不再触碰旧页面的视图与适配器。
+     */
     private void post(@NonNull Runnable action) {
-        if (!mainHandler.post(action)) {
+        if (closed) {
+            Log.i(TAG, "仓库已关闭，丢弃过期回调");
+            return;
+        }
+        boolean posted = mainHandler.post(() -> {
+            if (closed) {
+                Log.i(TAG, "仓库已关闭，丢弃过期回调");
+                return;
+            }
+            action.run();
+        });
+        if (!posted) {
             Log.w(TAG, "主线程已退出，回调丢弃");
         }
     }
+
 }

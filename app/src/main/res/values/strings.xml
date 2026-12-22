@@ -34,6 +34,7 @@
     <string name="status_need_stop_record">请先结束录制再播放</string>
     <string name="status_empty_work">这段作品没有音符</string>
     <string name="status_audio_missing">音源表读取失败：%1$s</string>
+    <string name="status_rotated_kept">界面已重建：录制收尾并保留 %1$d 个音符，可继续保存</string>
 
     <string name="work_sample">示例乐句 phrase.json</string>
     <string name="gesture_tips">提示：多指同时按下可弹和弦；按住滑到别的键是滑奏；回放时琴键会同步亮灭。</string>
