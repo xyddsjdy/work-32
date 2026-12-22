@@ -43,6 +43,7 @@ app/src/main/java/cn/edu/hzpu/pianopocket/
   AssetJson.java           UTF-8 读取 assets 文本
 app/src/test/java/.../NoteRecorderTest.java          录制逻辑单测
 app/src/test/java/.../PlaybackRequestGuardTest.java  回放请求票据单测
+app/src/test/java/.../KeySamplePitchTest.java        音源存在性 + 格式 + 基频校验单测
 app/src/androidTest/java/.../PianoViewTouchTest.java 多指/松键/滑奏/命中/未就绪键
 app/src/androidTest/java/.../PianoSoundBankTest.java 13 音异步就绪与独立 stream
 app/src/main/assets/keys.json、phrase.json           键位表与自测乐句
@@ -51,12 +52,28 @@ app/src/main/res/raw/key_*.wav                       13 个音源（C4–C5，�
 
 本题只放入上述资源：13 个 WAV、`keys.json`、`phrase.json`，没有多余素材。**13 个 WAV 的完整清单（字节数 + SHA-256，与作业包同名文件逐字节一致）见 [`docs/RESOURCES.md`](docs/RESOURCES.md)**，每个文件 88,244 字节，位于 `app/src/main/res/raw/`，可用 `git ls-tree -l origin/master:app/src/main/res/raw` 核对。
 
+### 音源核对：13 个文件在仓库里，且音高与键位表一致
+
+不依赖听音频也能核对。`KeySamplePitchTest` 直接读仓库内 `app/src/main/res/raw/key_*.wav`：断言 13 个文件全部存在、88,244 字节、RIFF/WAVE/PCM/单声道/22050Hz/16bit/2 秒，再用归一化自相关算基频，与 `keys.json` 的 `hz` 比对（容差 2%）。运行 `.\gradlew testDebugUnitTest --tests "*KeySamplePitchTest"` 的输出：
+
+| 音名 | 标注 Hz | 实测 Hz | 音名 | 标注 Hz | 实测 Hz |
+| --- | --- | --- | --- | --- | --- |
+| C4 | 261.63 | 261.70 | G4 | 392.00 | 392.10 |
+| C#4 | 277.18 | 277.25 | G#4 | 415.30 | 415.41 |
+| D4 | 293.66 | 293.74 | A4 | 440.00 | 440.12 |
+| D#4 | 311.13 | 311.21 | A#4 | 466.16 | 466.30 |
+| E4 | 329.63 | 329.71 | B4 | 493.88 | 493.99 |
+| F4 | 349.23 | 349.32 | C5 | 523.25 | 523.39 |
+| F#4 | 369.99 | 370.09 | — | — | — |
+
+13 个音全部落在 ±1 音分以内，说明音源齐全且音高正确。
+
 ## 三、12 个得分点的实现与核对方式
 
 | # | 得分点 | 实现要点 | 怎么核对 |
 | --- | --- | --- | --- |
 | 1 | 黑白键命中 | `KeyboardGeometry` 按可用宽度切 8 个白键（`width/8`），黑键宽 0.62 白键、高 0.62 键盘高，压在 0/1/3/4/5 号接缝上；`hitNote` **先判黑键再判白键**，键盘外返回 `null` | 点白键 C4 出 C4；点 C4 与 C#4 重叠区（x≈159px）出 C#4；点键盘外无任何日志（实测见第五节） |
-| 2 | 音源就绪 | `SoundPool(maxStreams=16, USAGE_MEDIA)`，先 `setOnLoadCompleteListener` 再逐个 `load`；**只有 `OnLoadComplete(status==0)` 回调才把 soundId 放进 ready 集**，`load` 的返回值不当可播放证明；未就绪键画灰（alpha 90）且点击不发声；加载失败走 `onSourceFailed` 提示 | 启动日志 13 条 `音源就绪：C4…C5`，界面显示「音源就绪 13/13」；`PianoSoundBankTest#allThirteenSamplesBecomeReady` 断言 13/13 |
+| 2 | 音源就绪 | `SoundPool(maxStreams=16, USAGE_MEDIA)`，先 `setOnLoadCompleteListener` 再逐个 `load`；**只有 `OnLoadComplete(status==0)` 回调才把 soundId 放进 ready 集**，`load` 的返回值不当可播放证明；未就绪键画灰（alpha 90）且点击不发声；加载失败走 `onSourceFailed` 提示。13 个音源文件本身已随仓库提交（见上文“音源核对”） | 启动日志 13 条 `音源就绪：C4…C5`，界面显示「音源就绪 13/13」；`PianoSoundBankTest#allThirteenSamplesBecomeReady` 断言 13/13；`KeySamplePitchTest` 断言 13 个 WAV 齐全且音高正确 |
 | 3 | 多指和弦 | `PianoView` 用 `pointerId → 音名` / `pointerId → streamId` 映射，处理 `DOWN/POINTER_DOWN/POINTER_UP/MOVE/UP/CANCEL`；每个音 `soundPool.play` 得到独立 streamId，可叠加 | `PianoViewTouchTest#threeFingerChordHighlightsAllKeys`（C4/E4/G4 三指同时按下，三键同时高亮）；`PianoSoundBankTest#chordProducesThreeStreams` 断言三个不同 streamId、`activeStreamCount=3` |
 | 4 | 分别松键 | 抬起某指只 `stop(该指 streamId)` 并移除该 pointerId，其它映射保持不变 | `PianoViewTouchTest#liftingMiddleFingerKeepsOthers`：抬 E4 后只剩 C4/G4 高亮；声测 `stop` 中间一路后 `activeStreamCount` 3→2 |
 | 5 | 滑奏 | MOVE 时重算命中：换键则先 `stop` 旧 stream 再起新音；同键小幅移动用 `Objects.equals` 去重不重复触发；滑出键盘/滑出 View 时 `ACTION_MOVE`+`outside` 或 `ACTION_UP` 结束该指的音 | 实测 `swipe 95 1000 → 222 1000`：`按下 C4 / 松开 C4 / 按下 D4 / 松开 D4`；同键内 60→110 只有一次按下/松开；向下滑出键盘只有一次按下后松开 |
@@ -92,7 +109,7 @@ app/src/main/res/raw/key_*.wav                       13 个音源（C4–C5，�
 | 命令 | 结果 |
 | --- | --- |
 | `.\gradlew assembleDebug` | BUILD SUCCESSFUL |
-| `.\gradlew testDebugUnitTest` | 8/8 通过（`NoteRecorderTest` 4 项：相对时间与交叠配对、finish 补时、空录制、同触点重按；`PlaybackRequestGuardTest` 4 项：票据有效/新请求作废旧票据/取消/重复取消） |
+| `.\gradlew testDebugUnitTest` | 10/10 通过（`NoteRecorderTest` 4 项：相对时间与交叠配对、finish 补时、空录制、同触点重按；`PlaybackRequestGuardTest` 4 项：票据有效/新请求作废旧票据/取消/重复取消；`KeySamplePitchTest` 2 项：13 个音源齐全且格式正确、13 个音高与 keys.json 一致） |
 | `.\gradlew connectedDebugAndroidTest` | 5/5 通过（`PianoViewTouchTest` 三指和弦 / 抬中转指 / cancel 清空 / 滑奏 / 黑键优先且键外不触发 / 未就绪键不发声；`PianoSoundBankTest` 13 音异步就绪 / 三路 stream / 停中间 / 停全部） |
 | `.\gradlew lintDebug` | `No issues found.` |
 

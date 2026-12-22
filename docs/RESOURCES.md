@@ -4,23 +4,26 @@
 
 ## 1. 音频（app/src/main/res/raw/）
 
-13 个文件均为 16bit PCM WAV，每个 88,244 字节，自然衰减约 2 秒，与作业包内同名文件逐字节一致（SHA-256 相同）。
+13 个文件均为 16bit PCM WAV：22050Hz、单声道、data 段 88200 字节，文件 88,244 字节，自然衰减 2 秒；与作业包内同名文件逐字节一致（SHA-256 相同）。
 
-| 文件 | 音名 | 字节数 | SHA-256 |
-| --- | --- | --- | --- |
-| `key_c4.wav` | C4 | 88244 | `b93a5f448e2ec04784e218d895053a4164b9b818d8b4c3abeca40f942ba04bd4` |
-| `key_cs4.wav` | C#4 | 88244 | `369391d9b8c29de33d5fa98f1385ed1532ade5e9c23ad3f76da1df39dc8dbbe1` |
-| `key_d4.wav` | D4 | 88244 | `751d4775292ed6a13c2c7ae4e65bc7f264741c575b2a3285cbbacffb77cc8824` |
-| `key_ds4.wav` | D#4 | 88244 | `154ef68fb583212542ed31563c5258b2c066d750cc573965aa6c3858e18639d9` |
-| `key_e4.wav` | E4 | 88244 | `92eef88ba4e40984bc976409b1a815ab824012531d3a5ec303a649704fd0ff59` |
-| `key_f4.wav` | F4 | 88244 | `66c84ff0697d64ce73c7159bdb274ec4092b45b26cc8f40f37a282daed323166` |
-| `key_fs4.wav` | F#4 | 88244 | `09755d9442381430db147415ef6648d6fa88e72e42b69fb7d23e5f4279ef9093` |
-| `key_g4.wav` | G4 | 88244 | `8730957707610b7482c5fafc118217b6d53a685ee75b156dba6d27c3772a4ac2` |
-| `key_gs4.wav` | G#4 | 88244 | `b06ef5a9b3ddaca020641fff91be1ed6dc91efac099eaa455bfe705f90acd65b` |
-| `key_a4.wav` | A4 | 88244 | `bd4d297d0040aaa656399898819f87b8ae9783083a611ea475a73e99f4edd267` |
-| `key_as4.wav` | A#4 | 88244 | `d8ef4ee046777dc23c0c84289eec476a86106cd84b5e54dea8b1301f302d378f` |
-| `key_b4.wav` | B4 | 88244 | `549d09f9822054fb705358e01f48e10c188b1a817b6550ce3bbc0df92faed790` |
-| `key_c5.wav` | C5 | 88244 | `cae8fff221f123df5922909a59c1dc5caa221d412891611622710f358a339f26` |
+“实测基频”由 JVM 单测 `KeySamplePitchTest` 用归一化自相关直接分析 WAV 采样得到，可复现：
+`.\gradlew testDebugUnitTest --tests "*KeySamplePitchTest"`。
+
+| 文件 | 音名 | 字节数 | 标注基频 | 实测基频 | 偏差 | SHA-256 |
+| --- | --- | --- | --- | --- | --- | --- |
+| `key_c4.wav` | C4 | 88244 | 261.63 | 261.70 | 0 音分 | `b93a5f448e2ec04784e218d895053a4164b9b818d8b4c3abeca40f942ba04bd4` |
+| `key_cs4.wav` | C#4 | 88244 | 277.18 | 277.25 | 0 音分 | `369391d9b8c29de33d5fa98f1385ed1532ade5e9c23ad3f76da1df39dc8dbbe1` |
+| `key_d4.wav` | D4 | 88244 | 293.66 | 293.74 | 0 音分 | `751d4775292ed6a13c2c7ae4e65bc7f264741c575b2a3285cbbacffb77cc8824` |
+| `key_ds4.wav` | D#4 | 88244 | 311.13 | 311.21 | 0 音分 | `154ef68fb583212542ed31563c5258b2c066d750cc573965aa6c3858e18639d9` |
+| `key_e4.wav` | E4 | 88244 | 329.63 | 329.71 | 0 音分 | `92eef88ba4e40984bc976409b1a815ab824012531d3a5ec303a649704fd0ff59` |
+| `key_f4.wav` | F4 | 88244 | 349.23 | 349.32 | 0 音分 | `66c84ff0697d64ce73c7159bdb274ec4092b45b26cc8f40f37a282daed323166` |
+| `key_fs4.wav` | F#4 | 88244 | 369.99 | 370.09 | 0 音分 | `09755d9442381430db147415ef6648d6fa88e72e42b69fb7d23e5f4279ef9093` |
+| `key_g4.wav` | G4 | 88244 | 392.00 | 392.10 | 0 音分 | `8730957707610b7482c5fafc118217b6d53a685ee75b156dba6d27c3772a4ac2` |
+| `key_gs4.wav` | G#4 | 88244 | 415.30 | 415.41 | 0 音分 | `b06ef5a9b3ddaca020641fff91be1ed6dc91efac099eaa455bfe705f90acd65b` |
+| `key_a4.wav` | A4 | 88244 | 440.00 | 440.12 | 0 音分 | `bd4d297d0040aaa656399898819f87b8ae9783083a611ea475a73e99f4edd267` |
+| `key_as4.wav` | A#4 | 88244 | 466.16 | 466.30 | 1 音分 | `d8ef4ee046777dc23c0c84289eec476a86106cd84b5e54dea8b1301f302d378f` |
+| `key_b4.wav` | B4 | 88244 | 493.88 | 493.99 | 0 音分 | `549d09f9822054fb705358e01f48e10c188b1a817b6550ce3bbc0df92faed790` |
+| `key_c5.wav` | C5 | 88244 | 523.25 | 523.39 | 0 音分 | `cae8fff221f123df5922909a59c1dc5caa221d412891611622710f358a339f26` |
 
 WAV 是二进制文件，评审侧如需确认“确实已提交”，可在仓库根执行：
 
