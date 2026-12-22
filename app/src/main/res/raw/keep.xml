@@ -1,4 +1,0 @@
-<?xml version="1.0" encoding="utf-8"?>
-<!-- 音源按 keys.json 中的名字动态取用，Lint 无法追踪，这里显式保留 13 个 WAV。 -->
-<resources xmlns:tools="http://schemas.android.com/tools"
-    tools:keep="@raw/key_*" />
