@@ -28,8 +28,8 @@ public class KeySamplePitchTest {
                     + "\\s*\"hz\"\\s*:\\s*([0-9.]+)",
             Pattern.DOTALL);
 
-    private static final int EXPECTED_RATE = 22050;
-    private static final int EXPECTED_FILE_BYTES = 88244;
+    private static final int EXPECTED_RATE = 11025;
+    private static final int EXPECTED_FILE_BYTES = 44144;
     private static final double TOLERANCE = 0.02;
 
     @Test
@@ -40,7 +40,7 @@ public class KeySamplePitchTest {
         for (Sample sample : samples) {
             File file = new File(RAW_DIR, sample.rawName + ".wav");
             assertTrue("仓库缺少音源：" + file.getPath(), file.isFile());
-            assertEquals("音源长度应为 2 秒 22050Hz 单声道 16bit：" + file.getName(),
+            assertEquals("音源长度应为 2 秒 11025Hz 单声道 16bit：" + file.getName(),
                     EXPECTED_FILE_BYTES, file.length());
 
             Wave wave = Wave.read(file);
