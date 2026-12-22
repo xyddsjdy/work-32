@@ -65,6 +65,13 @@ public class MainActivity extends AppCompatActivity implements PianoView.Listene
     private List<NoteEvent> lastTake = Collections.emptyList();
     private String currentPlayLabel = "";
     private boolean audioTableMissing;
+    /**
+     * 回放请求令牌：每次发起/取消回放都换一张票据。异步读盘（示例乐句或作品文件）
+     * 返回时只有票据仍然有效才允许真正起音，避免切后台或停止后“补播”。
+     */
+    private final PlaybackRequestGuard playGuard = new PlaybackRequestGuard();
+    /** 是否有一个已发起、还在读盘的播放请求（用于切后台时给出提示） */
+    private boolean playbackPending;
 
     private final ExecutorService phraseExecutor = Executors.newSingleThreadExecutor(task -> {
         Thread thread = new Thread(task, "sample-phrase-io");
@@ -337,30 +344,53 @@ public class MainActivity extends AppCompatActivity implements PianoView.Listene
             return;
         }
         int position = workSpinner.getSelectedItemPosition();
+        int token = playGuard.begin();
+        playbackPending = true;
         setStatus(R.string.status_loading);
         if (position <= 0) {
-            loadSamplePhraseThenPlay();
+            loadSamplePhraseThenPlay(token);
             return;
         }
         String name = workNames.get(position);
-        repository.load(name, events -> playEvents(events, name),
-                error -> setStatus(getString(R.string.status_load_failed, messageOf(error))));
+        repository.load(name, events -> {
+            if (!playGuard.isValid(token)) {
+                Log.i(TAG, "放弃已过期的回放请求：" + name);
+                return;
+            }
+            playEvents(events, name);
+        }, error -> {
+            if (!playGuard.isValid(token)) {
+                return;
+            }
+            setStatus(getString(R.string.status_load_failed, messageOf(error)));
+        });
     }
 
-    private void loadSamplePhraseThenPlay() {
+    private void loadSamplePhraseThenPlay(int token) {
         phraseExecutor.execute(() -> {
             try {
                 List<NoteEvent> events = SamplePhrase.load(getApplicationContext());
-                uiHandler.post(() -> playEvents(events, getString(R.string.work_sample)));
+                uiHandler.post(() -> {
+                    if (!playGuard.isValid(token)) {
+                        Log.i(TAG, "放弃已过期的回放请求：示例乐句");
+                        return;
+                    }
+                    playEvents(events, getString(R.string.work_sample));
+                });
             } catch (Exception error) {
                 Log.e(TAG, "读取示例乐句失败", error);
-                uiHandler.post(() -> setStatus(
-                        getString(R.string.status_load_failed, messageOf(error))));
+                uiHandler.post(() -> {
+                    if (!playGuard.isValid(token)) {
+                        return;
+                    }
+                    setStatus(getString(R.string.status_load_failed, messageOf(error)));
+                });
             }
         });
     }
 
     private void playEvents(@NonNull List<NoteEvent> events, @NonNull String label) {
+        playbackPending = false;
         if (events.isEmpty()) {
             setStatus(R.string.status_empty_work);
             return;
@@ -372,12 +402,15 @@ public class MainActivity extends AppCompatActivity implements PianoView.Listene
     }
 
     private void stopPlaybackByUser() {
+        playGuard.invalidate();
+        playbackPending = false;
         playback.stop();
         setStatus(R.string.status_stopped);
     }
 
     private void onSpeedChanged() {
         if (playback.isPlaying()) {
+            playGuard.invalidate();
             playback.stop();
             setStatus(getString(R.string.status_speed_changed, speedLabel()));
         }
@@ -407,6 +440,13 @@ public class MainActivity extends AppCompatActivity implements PianoView.Listene
     @Override
     protected void onStop() {
         super.onStop();
+        // 先让在途的异步读盘请求失效，再停音：否则读盘回调回来仍会重新起音
+        playGuard.invalidate();
+        if (playbackPending) {
+            playbackPending = false;
+            setStatus(R.string.status_pending_cancelled);
+            Log.i(TAG, "进入后台：取消尚未开始的回放请求");
+        }
         playback.stop();
         if (recorder.isRecording()) {
             finishRecording(true);

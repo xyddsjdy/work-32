@@ -25,6 +25,7 @@
     <string name="status_playing">播放中：%1$s · %2$s</string>
     <string name="status_playback_done">播放结束：%1$s</string>
     <string name="status_stopped">已停止：声音与待触发事件已清除</string>
+    <string name="status_pending_cancelled">已切到后台：尚未开始的回放请求已取消</string>
     <string name="status_saved">已保存作品：%1$s</string>
     <string name="status_save_failed">保存失败：%1$s</string>
     <string name="status_load_failed">读取失败：%1$s</string>

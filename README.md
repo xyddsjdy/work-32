@@ -36,18 +36,20 @@ app/src/main/java/cn/edu/hzpu/pianopocket/
   NoteRecorder.java        以单调时钟记录按下/松开事件
   WorkRepository.java      作品 JSON 存取（AtomicFile + 单线程串行 IO）
   PlaybackController.java  按相对时间调度起音/停音，支持 1.0 / 2.0 倍速
+  PlaybackRequestGuard.java 回放请求票据：切后台/停止后作废，异步读盘回来不再起音
   NoteEvent.java           音符事件模型（音名、startMs、endMs）
   KeyTable.java            解析 assets/keys.json，按名字解析 res/raw 资源
   SamplePhrase.java        解析 assets/phrase.json
   AssetJson.java           UTF-8 读取 assets 文本
 app/src/test/java/.../NoteRecorderTest.java          录制逻辑单测
+app/src/test/java/.../PlaybackRequestGuardTest.java  回放请求票据单测
 app/src/androidTest/java/.../PianoViewTouchTest.java 多指/松键/滑奏/命中/未就绪键
 app/src/androidTest/java/.../PianoSoundBankTest.java 13 音异步就绪与独立 stream
 app/src/main/assets/keys.json、phrase.json           键位表与自测乐句
 app/src/main/res/raw/key_*.wav                       13 个音源（C4–C5，含 5 个升号）
 ```
 
-本题只放入上述资源：13 个 WAV、`keys.json`、`phrase.json`，没有多余素材。
+本题只放入上述资源：13 个 WAV、`keys.json`、`phrase.json`，没有多余素材。**13 个 WAV 的完整清单（字节数 + SHA-256，与作业包同名文件逐字节一致）见 [`docs/RESOURCES.md`](docs/RESOURCES.md)**，每个文件 88,244 字节，位于 `app/src/main/res/raw/`，可用 `git ls-tree -l origin/master:app/src/main/res/raw` 核对。
 
 ## 三、12 个得分点的实现与核对方式
 
@@ -58,7 +60,7 @@ app/src/main/res/raw/key_*.wav                       13 个音源（C4–C5，�
 | 3 | 多指和弦 | `PianoView` 用 `pointerId → 音名` / `pointerId → streamId` 映射，处理 `DOWN/POINTER_DOWN/POINTER_UP/MOVE/UP/CANCEL`；每个音 `soundPool.play` 得到独立 streamId，可叠加 | `PianoViewTouchTest#threeFingerChordHighlightsAllKeys`（C4/E4/G4 三指同时按下，三键同时高亮）；`PianoSoundBankTest#chordProducesThreeStreams` 断言三个不同 streamId、`activeStreamCount=3` |
 | 4 | 分别松键 | 抬起某指只 `stop(该指 streamId)` 并移除该 pointerId，其它映射保持不变 | `PianoViewTouchTest#liftingMiddleFingerKeepsOthers`：抬 E4 后只剩 C4/G4 高亮；声测 `stop` 中间一路后 `activeStreamCount` 3→2 |
 | 5 | 滑奏 | MOVE 时重算命中：换键则先 `stop` 旧 stream 再起新音；同键小幅移动用 `Objects.equals` 去重不重复触发；滑出键盘/滑出 View 时 `ACTION_MOVE`+`outside` 或 `ACTION_UP` 结束该指的音 | 实测 `swipe 95 1000 → 222 1000`：`按下 C4 / 松开 C4 / 按下 D4 / 松开 D4`；同键内 60→110 只有一次按下/松开；向下滑出键盘只有一次按下后松开 |
-| 6 | 中断收尾 | `onTouchEvent` 收到 `ACTION_CANCEL` 清空全部触点、亮键并停全部 stream；`onStop` 中停回放、结束录制、`releaseAllPointers()`、`soundBank.stopAll()` | `PianoViewTouchTest#cancelClearsAllPointers`；实测播放中按 HOME：日志 `回放停止…` + `进入后台：已停音、取消未执行的回放任务`，后续事件不再触发 |
+| 6 | 中断收尾 | `onTouchEvent` 收到 `ACTION_CANCEL` 清空全部触点、亮键并停全部 stream；`onStop` 先 `playGuard.invalidate()` 作废在途回放请求，再停回放、结束录制、`releaseAllPointers()`、`soundBank.stopAll()`；**异步读盘（示例乐句/作品文件）返回时校验票据**，切后台后不会补播 | `PianoViewTouchTest#cancelClearsAllPointers`；`PlaybackRequestGuardTest` 4 项票据用例；实测播放中按 HOME：日志 `回放停止…` + `进入后台：已停音、取消未执行的回放任务`，之后 4 秒无任何起音 |
 | 7 | 录下事件 | `NoteRecorder` 可注入 `Clock`（默认 `SystemClock.elapsedRealtime`），`start()` 建立单调基准；`noteOn` 建 `NoteEvent(note, startMs, OPEN_END)` 并按 pointerId 挂账，`noteOff` 只关该指事件，交叠音符各自成对 | `NoteRecorderTest`：相对时间 0/120/300 与交叠配对（C4 0–500、E4 120–300）、`finish` 补时、同触点重按自动关闭前一事件 |
 | 8 | 结束录制 | `finish()` 把仍按住的音 `endMs = now`，按 start 排序；空录制返回空列表 → 提示「没有事件」且**不写盘、不覆盖**上一次作品 | 实测：开始后 200ms 结束 → `结束录制：没有事件，保留上一次作品`，`files/works/` 仍是原两段作品 |
 | 9 | 作品存取 | `WorkRepository` 写入 `filesDir/works/<名称>.json`（`AtomicFile` 原子写、单线程 executor 串行、回调回主线程、`Collator` 中文排序）；重启后 Spinner 列出并读回 | 实测两段作品 `作品-1222-231222.json`（3 事件）、`作品-1222-231530.json`（4 事件，含长音与 C4→D4→E4 滑奏）；重启后 Spinner 依次显示「示例乐句 phrase.json / 作品-1222-231222 / 作品-1222-231530」，载入回放日志 `起=667/2486/2682/3033` 与 JSON 一致 |
@@ -90,7 +92,7 @@ app/src/main/res/raw/key_*.wav                       13 个音源（C4–C5，�
 | 命令 | 结果 |
 | --- | --- |
 | `.\gradlew assembleDebug` | BUILD SUCCESSFUL |
-| `.\gradlew testDebugUnitTest` | 4/4 通过（`NoteRecorderTest`：相对时间与交叠配对、finish 补时、空录制、同触点重按） |
+| `.\gradlew testDebugUnitTest` | 8/8 通过（`NoteRecorderTest` 4 项：相对时间与交叠配对、finish 补时、空录制、同触点重按；`PlaybackRequestGuardTest` 4 项：票据有效/新请求作废旧票据/取消/重复取消） |
 | `.\gradlew connectedDebugAndroidTest` | 5/5 通过（`PianoViewTouchTest` 三指和弦 / 抬中转指 / cancel 清空 / 滑奏 / 黑键优先且键外不触发 / 未就绪键不发声；`PianoSoundBankTest` 13 音异步就绪 / 三路 stream / 停中间 / 停全部） |
 | `.\gradlew lintDebug` | `No issues found.` |
 
