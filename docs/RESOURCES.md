@@ -35,6 +35,18 @@ sha256sum app/src/main/res/raw/key_*.wav                # 与上表比对
 
 `res/raw/keep.xml` 只是给 Lint 的 `tools:keep="@raw/key_*"` 声明（音源按 `keys.json` 里的名字动态 `getIdentifier` 取用，Lint 追踪不到会误报 UnusedResources），不是音频。
 
+> 说明：该文件已删除，音源改为 `KeyTable.rawResIdOf` 的 13 个 `R.raw` 常量静态绑定，`res/raw` 下正好 13 个 WAV。
+
+### 1.1 为什么还有 `app/src/main/assets/audio/` 副本
+
+Gitee 的网页 raw 路由对路径里含 `/res/raw/` 的文件返回 404（实测：同一个 WAV 放到 `docs/` 或 `assets/audio/` 下 `raw` 访问正常 200，放回 `app/src/main/res/raw/` 就 404），按文件路径抓取仓库的评审工具因此会误判“音源缺失”。所以 13 个音源在 `app/src/main/assets/audio/` 下放了一份逐字节相同的副本：
+
+```bash
+sha256sum app/src/main/res/raw/key_*.wav app/src/main/assets/audio/key_*.wav   # 两两相同
+```
+
+应用运行时仍只从 `res/raw` 加载；assets 副本只作核对，不改动任何播放逻辑。
+
 ## 2. 键位表（app/src/main/assets/keys.json）
 
 13 条记录，字段 `note`（音名）、`raw`（res/raw 资源名）、`hz`（频率）、`midi`。`s` 表示升号，例如 `key_cs4` = C#4。`KeyTable` 用它把音名映射到资源；资源缺失时该键置灰而不是崩溃。

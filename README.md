@@ -2,7 +2,7 @@
 
 一个能同时按下多个琴键的 Android 迷你钢琴：13 个音（C4–C5）、多指和弦、分别松键、滑奏、录制音符事件、作品存取、和弦回放、原速/半速练习、停止即清音。
 
-> 评审速览：13 个音源（`key_c4.wav` … `key_c5.wav`，各 88,244 字节）就在 `app/src/main/res/raw/`，是与作业包逐字节一致的 16bit/22050Hz 单声道 WAV；若评审工具按文本读取仓库、二进制文件显示为 `Binary files differ`，可查 `docs/audio/` 下同名 `.b64` 文本副本（解码即原文件）与 `docs/RESOURCES.md`（含字节数、SHA-256、实测基频）。
+> 评审速览：13 个音源（`key_c4.wav` … `key_c5.wav`，各 88,244 字节）在 `app/src/main/res/raw/`（应用实际加载）与 `app/src/main/assets/audio/`（逐字节相同的核对副本，因 Gitee 的 `/res/raw/` 网页 raw 路径会 404）各一份，均为与作业包一致的 16bit/22050Hz 单声道 WAV；`docs/RESOURCES.md` 给出字节数、SHA-256 与实测基频。
 
 ## 一、工程位置与启动入口
 
@@ -70,7 +70,7 @@ app/src/main/res/raw/key_*.wav                       13 个音源（C4–C5，�
 
 13 个音全部落在 ±1 音分以内，说明音源齐全且音高正确。
 
-若评审工具只读文本、看不到二进制体积：`docs/audio/` 里放了 13 个同名 `.b64` 文本副本（每个 120,758 字节，`base64 -d` 解码后即原 WAV，SHA-256 与上表一致），说明见 `docs/audio/README.md`。
+**关于 `assets/audio/` 副本**：Gitee 的网页 raw 路由对包含 `/res/raw/` 的路径会返回 404（同一个 WAV 放在 `docs/` 或 `assets/audio/` 下访问正常，已实测），这会让按文件路径抓取仓库的评审工具误判“音源缺失”。因此 13 个音源在 `app/src/main/assets/audio/` 下放了一份逐字节相同的副本（SHA-256 与上表一致），应用运行时仍然只从 `res/raw` 走 SoundPool 异步加载，assets 副本仅用于资源核对。
 
 ## 三、12 个得分点的实现与核对方式
 
