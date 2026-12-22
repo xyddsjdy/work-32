@@ -1,0 +1,80 @@
+[
+  {
+    "note": "C4",
+    "raw": "key_c4",
+    "hz": 261.63,
+    "midi": 60
+  },
+  {
+    "note": "C#4",
+    "raw": "key_cs4",
+    "hz": 277.18,
+    "midi": 61
+  },
+  {
+    "note": "D4",
+    "raw": "key_d4",
+    "hz": 293.66,
+    "midi": 62
+  },
+  {
+    "note": "D#4",
+    "raw": "key_ds4",
+    "hz": 311.13,
+    "midi": 63
+  },
+  {
+    "note": "E4",
+    "raw": "key_e4",
+    "hz": 329.63,
+    "midi": 64
+  },
+  {
+    "note": "F4",
+    "raw": "key_f4",
+    "hz": 349.23,
+    "midi": 65
+  },
+  {
+    "note": "F#4",
+    "raw": "key_fs4",
+    "hz": 369.99,
+    "midi": 66
+  },
+  {
+    "note": "G4",
+    "raw": "key_g4",
+    "hz": 392.0,
+    "midi": 67
+  },
+  {
+    "note": "G#4",
+    "raw": "key_gs4",
+    "hz": 415.3,
+    "midi": 68
+  },
+  {
+    "note": "A4",
+    "raw": "key_a4",
+    "hz": 440.0,
+    "midi": 69
+  },
+  {
+    "note": "A#4",
+    "raw": "key_as4",
+    "hz": 466.16,
+    "midi": 70
+  },
+  {
+    "note": "B4",
+    "raw": "key_b4",
+    "hz": 493.88,
+    "midi": 71
+  },
+  {
+    "note": "C5",
+    "raw": "key_c5",
+    "hz": 523.25,
+    "midi": 72
+  }
+]

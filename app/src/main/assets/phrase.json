@@ -1,0 +1,32 @@
+[
+  {
+    "note": "C4",
+    "startMs": 0,
+    "endMs": 800
+  },
+  {
+    "note": "E4",
+    "startMs": 0,
+    "endMs": 500
+  },
+  {
+    "note": "G4",
+    "startMs": 0,
+    "endMs": 700
+  },
+  {
+    "note": "C#4",
+    "startMs": 1000,
+    "endMs": 1350
+  },
+  {
+    "note": "D4",
+    "startMs": 1400,
+    "endMs": 1700
+  },
+  {
+    "note": "C5",
+    "startMs": 2000,
+    "endMs": 2900
+  }
+]

@@ -1,0 +1,107 @@
+# 课堂练习 32 · 口袋钢琴（多指和弦与演奏回放）
+
+一个能同时按下多个琴键的 Android 迷你钢琴：13 个音（C4–C5）、多指和弦、分别松键、滑奏、录制音符事件、作品存取、和弦回放、原速/半速练习、停止即清音。
+
+## 一、工程位置与启动入口
+
+| 项目 | 值 |
+| --- | --- |
+| 仓库根目录 | 本仓库根即为 Android 工程根（`settings.gradle`、`gradlew` 所在目录） |
+| 应用模块 | `app/` |
+| 包名 / applicationId | `cn.edu.hzpu.pianopocket` |
+| 启动入口 | `cn.edu.hzpu.pianopocket/.MainActivity`（LAUNCHER Activity） |
+| 构建 | Gradle 8.9 + AGP 8.7.3，compileSdk 34、minSdk 24、targetSdk 34，Java 17 |
+| 依赖 | 仅 `androidx.appcompat:appcompat:1.6.1` + 测试库（JUnit4、androidx.test） |
+
+命令行构建与测试（Windows PowerShell）：
+
+```powershell
+$env:JAVA_HOME='C:\Users\xiaoyaodadi\.jdks\ms-21.0.12.1'
+.\gradlew assembleDebug            # 产出 app/build/outputs/apk/debug/app-debug.apk
+.\gradlew testDebugUnitTest        # 4 个 JVM 单测
+.\gradlew connectedDebugAndroidTest # 5 个设备端仪器测试
+.\gradlew lintDebug                # Lint：No issues found.
+```
+
+`local.properties` 只在本地存在（`.gitignore` 已忽略），换机后由 Android Studio 或 `sdk.dir` 重新生成。
+
+## 二、目录结构
+
+```
+app/src/main/java/cn/edu/hzpu/pianopocket/
+  MainActivity.java        界面串联、录制/保存/回放/速度/生命周期收尾
+  PianoView.java           自绘键盘、多指跟踪、滑奏、亮键渲染
+  KeyboardGeometry.java    8 白键 + 5 黑键布局与命中判定（黑键优先）
+  PianoSoundBank.java      SoundPool 封装：异步就绪、独立 streamId、单音/全部停音
+  NoteRecorder.java        以单调时钟记录按下/松开事件
+  WorkRepository.java      作品 JSON 存取（AtomicFile + 单线程串行 IO）
+  PlaybackController.java  按相对时间调度起音/停音，支持 1.0 / 2.0 倍速
+  NoteEvent.java           音符事件模型（音名、startMs、endMs）
+  KeyTable.java            解析 assets/keys.json，按名字解析 res/raw 资源
+  SamplePhrase.java        解析 assets/phrase.json
+  AssetJson.java           UTF-8 读取 assets 文本
+app/src/test/java/.../NoteRecorderTest.java          录制逻辑单测
+app/src/androidTest/java/.../PianoViewTouchTest.java 多指/松键/滑奏/命中/未就绪键
+app/src/androidTest/java/.../PianoSoundBankTest.java 13 音异步就绪与独立 stream
+app/src/main/assets/keys.json、phrase.json           键位表与自测乐句
+app/src/main/res/raw/key_*.wav                       13 个音源（C4–C5，含 5 个升号）
+```
+
+本题只放入上述资源：13 个 WAV、`keys.json`、`phrase.json`，没有多余素材。
+
+## 三、12 个得分点的实现与核对方式
+
+| # | 得分点 | 实现要点 | 怎么核对 |
+| --- | --- | --- | --- |
+| 1 | 黑白键命中 | `KeyboardGeometry` 按可用宽度切 8 个白键（`width/8`），黑键宽 0.62 白键、高 0.62 键盘高，压在 0/1/3/4/5 号接缝上；`hitNote` **先判黑键再判白键**，键盘外返回 `null` | 点白键 C4 出 C4；点 C4 与 C#4 重叠区（x≈159px）出 C#4；点键盘外无任何日志（实测见第五节） |
+| 2 | 音源就绪 | `SoundPool(maxStreams=16, USAGE_MEDIA)`，先 `setOnLoadCompleteListener` 再逐个 `load`；**只有 `OnLoadComplete(status==0)` 回调才把 soundId 放进 ready 集**，`load` 的返回值不当可播放证明；未就绪键画灰（alpha 90）且点击不发声；加载失败走 `onSourceFailed` 提示 | 启动日志 13 条 `音源就绪：C4…C5`，界面显示「音源就绪 13/13」；`PianoSoundBankTest#allThirteenSamplesBecomeReady` 断言 13/13 |
+| 3 | 多指和弦 | `PianoView` 用 `pointerId → 音名` / `pointerId → streamId` 映射，处理 `DOWN/POINTER_DOWN/POINTER_UP/MOVE/UP/CANCEL`；每个音 `soundPool.play` 得到独立 streamId，可叠加 | `PianoViewTouchTest#threeFingerChordHighlightsAllKeys`（C4/E4/G4 三指同时按下，三键同时高亮）；`PianoSoundBankTest#chordProducesThreeStreams` 断言三个不同 streamId、`activeStreamCount=3` |
+| 4 | 分别松键 | 抬起某指只 `stop(该指 streamId)` 并移除该 pointerId，其它映射保持不变 | `PianoViewTouchTest#liftingMiddleFingerKeepsOthers`：抬 E4 后只剩 C4/G4 高亮；声测 `stop` 中间一路后 `activeStreamCount` 3→2 |
+| 5 | 滑奏 | MOVE 时重算命中：换键则先 `stop` 旧 stream 再起新音；同键小幅移动用 `Objects.equals` 去重不重复触发；滑出键盘/滑出 View 时 `ACTION_MOVE`+`outside` 或 `ACTION_UP` 结束该指的音 | 实测 `swipe 95 1000 → 222 1000`：`按下 C4 / 松开 C4 / 按下 D4 / 松开 D4`；同键内 60→110 只有一次按下/松开；向下滑出键盘只有一次按下后松开 |
+| 6 | 中断收尾 | `onTouchEvent` 收到 `ACTION_CANCEL` 清空全部触点、亮键并停全部 stream；`onStop` 中停回放、结束录制、`releaseAllPointers()`、`soundBank.stopAll()` | `PianoViewTouchTest#cancelClearsAllPointers`；实测播放中按 HOME：日志 `回放停止…` + `进入后台：已停音、取消未执行的回放任务`，后续事件不再触发 |
+| 7 | 录下事件 | `NoteRecorder` 可注入 `Clock`（默认 `SystemClock.elapsedRealtime`），`start()` 建立单调基准；`noteOn` 建 `NoteEvent(note, startMs, OPEN_END)` 并按 pointerId 挂账，`noteOff` 只关该指事件，交叠音符各自成对 | `NoteRecorderTest`：相对时间 0/120/300 与交叠配对（C4 0–500、E4 120–300）、`finish` 补时、同触点重按自动关闭前一事件 |
+| 8 | 结束录制 | `finish()` 把仍按住的音 `endMs = now`，按 start 排序；空录制返回空列表 → 提示「没有事件」且**不写盘、不覆盖**上一次作品 | 实测：开始后 200ms 结束 → `结束录制：没有事件，保留上一次作品`，`files/works/` 仍是原两段作品 |
+| 9 | 作品存取 | `WorkRepository` 写入 `filesDir/works/<名称>.json`（`AtomicFile` 原子写、单线程 executor 串行、回调回主线程、`Collator` 中文排序）；重启后 Spinner 列出并读回 | 实测两段作品 `作品-1222-231222.json`（3 事件）、`作品-1222-231530.json`（4 事件，含长音与 C4→D4→E4 滑奏）；重启后 Spinner 依次显示「示例乐句 phrase.json / 作品-1222-231222 / 作品-1222-231530」，载入回放日志 `起=667/2486/2682/3033` 与 JSON 一致 |
+| 10 | 和弦回放 | `PlaybackController` 用主线程 `Handler.postDelayed` 按 `startMs`/`endMs` 调度起音与停音，open 事件按 `start+2000ms` 兜底；同时刻多事件各自调度，琴键按事件亮灭，休止保留 | `phrase.json` 回放日志：C4/E4/G4 同时起（0），止 800/500/700；C#4 1000/1350、D4 1400/1700、C5 2000/2900 |
+| 11 | 慢速练习 | 速度单选「原速/半速」，半速把每个事件的起止偏移 ×2（`speed=2.0`），**不改 SoundPool rate**，音高不变；播放中改速度会先停播并提示重按播放 | 半速实测：C4 0/1600、E4 0/1000、G4 0/1400、C#4 2000/2700、D4 2800/3400、C5 4000/5800；第 4 秒截图 C5 蓝亮，状态「播放中…半速」 |
+| 12 | 停止再播 / 释放 | 播放中按停止：`removeCallbacksAndMessages(null)` 取消待触发事件 + 停全部 stream + 清亮键；再次播放从头开始；`onDestroy` 释放 SoundPool 与 IO 线程 | 实测原速播到 1.2s 按停止：日志 `回放停止：已停音并取消待触发事件`，之后 4 秒无 D4/C5 起音，界面无亮键；状态「已停止：声音与待触发事件已清除」 |
+
+## 四、自测步骤与观察到的结果
+
+测试机型：Android 模拟器 AVD `work31_test`（API 34，1080×2400，density 420）。
+
+1. **载入示例乐句**：Spinner 选「示例乐句 phrase.json」→ 按「播放（原速）」。
+   - 观察：开头 C4、E4、G4 三键同时蓝亮；500ms 先松 E4、700ms 松 G4、800ms 松 C4；随后 C#4(1000–1350)、D4(1400–1700)、C5(2000–2900)。
+   - 实测 logcat：`调度回放：C4 起=0ms 止=800ms`、`E4 0/500`、`G4 0/700`、`C#4 1000/1350`、`D4 1400/1700`、`C5 2000/2900`，与 `phrase.json` 完全一致。
+2. **半速**：选「半速」再播放。
+   - 观察：全部时间 ×2，**C5 在第 4 秒按下**（4000ms–5800ms），音高不变。
+   - 实测：`调度回放：C5 起=4000ms 止=5800ms 倍率=2.0`；第 4 秒截图 `06_half_speed_c5.png` 中 C5 蓝亮、状态「播放中…半速」。
+3. **播放中按停止**：原速播到约 1.2s 按「停止」，等到原定尾音时间（>3s）。
+   - 观察：立即静音、亮键全灭、状态「已停止：声音与待触发事件已清除」；之后无 vsync 之外的任何起音日志，也没有“幽灵按键”。
+   - 实测：`回放停止：已停音并取消待触发事件`，之后 4 秒无 D4/C5 起音。
+4. **录制三指和弦与滑奏**：按「开始录制」→ adb 单指依次按下 C4、滑到 D4、再滑到 E4 并保持约 1.3s →「结束录制」→ 弹窗输入名称保存。
+   - 多指和弦部分由仪器测试 `PianoViewTouchTest#threeFingerChordHighlightsAllKeys`（三指同时按下 C4/E4/G4）与 `PianoSoundBankTest#chordProducesThreeStreams`（三路 stream 叠加、抬起中间一路只停它）覆盖：模拟器无法注入多点触摸（`/dev/input` 的 virtio 多触点设备 Viewport 全为 0，`sendevent` 事件不达应用），故用 `androidx.test` 构造 `MotionEvent` 直接验证视图与声音层。
+   - 实测：`作品-1222-231530.json` 4 个事件（1 个 1.4s 长音 + C4→D4→E4 滑奏），回放日志 `起=667/2486/2682/3033`。
+5. **重启应用后试听**：`adb shell am force-stop` 后重新启动，Spinner 仍列出两段作品，选中后播放可完整重放（截图 `08_saved_play.png`，C4 蓝亮，状态「播放中：作品-1222-231530·原速」）。
+6. **空录制保护**：开始录制后立刻结束 → 提示「这次没有录到音符，请重试（上一次作品保持不变）」，磁盘无新文件，原两段作品仍在（截图 `09_empty_record.png`）。
+
+## 五、测试与静态检查结果
+
+| 命令 | 结果 |
+| --- | --- |
+| `.\gradlew assembleDebug` | BUILD SUCCESSFUL |
+| `.\gradlew testDebugUnitTest` | 4/4 通过（`NoteRecorderTest`：相对时间与交叠配对、finish 补时、空录制、同触点重按） |
+| `.\gradlew connectedDebugAndroidTest` | 5/5 通过（`PianoViewTouchTest` 三指和弦 / 抬中转指 / cancel 清空 / 滑奏 / 黑键优先且键外不触发 / 未就绪键不发声；`PianoSoundBankTest` 13 音异步就绪 / 三路 stream / 停中间 / 停全部） |
+| `.\gradlew lintDebug` | `No issues found.` |
+
+## 六、实现约定与边界
+
+- 录制/回放互斥：录制中点播放会提示先结束录制；播放中改速度会停播并提示重新按播放。
+- 切后台（`onStop`）：停回放 + 若在录制则补时结束（不弹保存框）+ 清触点 + `stopAll()`；`onDestroy` 释放 SoundPool 与 IO executor。
+- 每个音自然衰减 2 秒；提前抬手用 `stop(streamId)` 截断，回放中的 open 事件按 2 秒兜底停音。
+- 作品文件名做了非法字符替换，重名覆盖前会提示。
+- 键位与音高来自 `assets/keys.json`（`s` 表示升号，如 `key_cs4.wav` = C#4），资源缺失时该键置灰而不是崩溃。
+
+## 七、自测截图
+
+仓库内 `docs/screenshots/` 保存了本次自测的关键截图：启动界面（13/13 就绪）、半速第 4 秒 C5 亮起、播放中停止后无亮键、自录作品回放、空录制提示。

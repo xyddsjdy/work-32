@@ -1,0 +1,458 @@
+package cn.edu.hzpu.pianopocket;
+
+import android.os.Bundle;
+import android.os.Handler;
+import android.os.Looper;
+import android.text.TextUtils;
+import android.util.Log;
+import android.view.View;
+import android.widget.ArrayAdapter;
+import android.widget.Button;
+import android.widget.EditText;
+import android.widget.RadioGroup;
+import android.widget.Spinner;
+import android.widget.TextView;
+import android.widget.Toast;
+
+import androidx.annotation.NonNull;
+import androidx.annotation.Nullable;
+import androidx.annotation.StringRes;
+import androidx.appcompat.app.AlertDialog;
+import androidx.appcompat.app.AppCompatActivity;
+
+import java.text.SimpleDateFormat;
+import java.util.ArrayList;
+import java.util.Collections;
+import java.util.Date;
+import java.util.HashMap;
+import java.util.List;
+import java.util.Locale;
+import java.util.Map;
+import java.util.Set;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+
+/**
+ * 口袋钢琴主页面：把键盘、音源、录制、作品存取与回放串起来。
+ * 界面只做状态展示，具体职责分别落在 {@link PianoView}、{@link PianoSoundBank}、
+ * {@link NoteRecorder}、{@link WorkRepository} 与 {@link PlaybackController} 中。
+ */
+public class MainActivity extends AppCompatActivity implements PianoView.Listener,
+        PianoSoundBank.Listener, PlaybackController.Listener {
+
+    private static final String TAG = "PocketPiano";
+    private static final long RECORD_TICK_MS = 200L;
+    private static final String TIME_PATTERN = "MMdd-HHmmss";
+
+    private PianoView pianoView;
+    private TextView audioStatusView;
+    private TextView statusView;
+    private Button recordButton;
+    private Spinner workSpinner;
+    private RadioGroup speedGroup;
+
+    private PianoSoundBank soundBank;
+    private NoteRecorder recorder;
+    private WorkRepository repository;
+    private PlaybackController playback;
+
+    private final Map<Integer, Integer> pointerStreams = new HashMap<>();
+    private final List<String> workNames = new ArrayList<>();
+    private final Handler uiHandler = new Handler(Looper.getMainLooper());
+    @Nullable
+    private ArrayAdapter<String> workAdapter;
+
+    private List<NoteEvent> lastTake = Collections.emptyList();
+    private String currentPlayLabel = "";
+    private boolean audioTableMissing;
+
+    private final ExecutorService phraseExecutor = Executors.newSingleThreadExecutor(task -> {
+        Thread thread = new Thread(task, "sample-phrase-io");
+        thread.setDaemon(true);
+        return thread;
+    });
+
+    private final Runnable recordTick = new Runnable() {
+        @Override
+        public void run() {
+            if (!recorder.isRecording()) {
+                return;
+            }
+            setStatus(getString(R.string.status_recording, recorder.getEventCount(),
+                    formatDuration(recorder.getElapsedMs())));
+            uiHandler.postDelayed(this, RECORD_TICK_MS);
+        }
+    };
+
+    @Override
+    protected void onCreate(@Nullable Bundle savedInstanceState) {
+        super.onCreate(savedInstanceState);
+        setContentView(R.layout.activity_main);
+        recorder = new NoteRecorder();
+        repository = new WorkRepository(this);
+        bindViews();
+        createSoundBank();
+        playback = new PlaybackController(soundBank, this);
+        refreshWorks(null);
+    }
+
+    private void bindViews() {
+        pianoView = findViewById(R.id.piano_view);
+        audioStatusView = findViewById(R.id.tv_audio_status);
+        statusView = findViewById(R.id.tv_status);
+        recordButton = findViewById(R.id.btn_record);
+        workSpinner = findViewById(R.id.spinner_works);
+        speedGroup = findViewById(R.id.rg_speed);
+
+        pianoView.setListener(this);
+        recordButton.setOnClickListener(view -> toggleRecording());
+        findViewById(R.id.btn_save).setOnClickListener(view -> promptSaveTake());
+        findViewById(R.id.btn_play).setOnClickListener(view -> startPlayback());
+        findViewById(R.id.btn_stop).setOnClickListener(view -> stopPlaybackByUser());
+        findViewById(R.id.btn_refresh).setOnClickListener(view -> refreshWorks(null));
+        speedGroup.setOnCheckedChangeListener((group, checkedId) -> onSpeedChanged());
+
+        workAdapter = new ArrayAdapter<>(this, android.R.layout.simple_spinner_item, workNames);
+        workAdapter.setDropDownViewResource(android.R.layout.simple_spinner_dropdown_item);
+        workSpinner.setAdapter(workAdapter);
+
+        updateRecordButton();
+        setStatus(R.string.status_idle);
+    }
+
+    private void createSoundBank() {
+        List<KeyTable.Entry> entries;
+        try {
+            entries = KeyTable.load(this);
+        } catch (Exception error) {
+            Log.e(TAG, "读取键位表失败", error);
+            entries = Collections.emptyList();
+            audioTableMissing = true;
+            String message = getString(R.string.status_audio_missing, messageOf(error));
+            setStatus(message);
+            audioStatusView.setText(message);
+        }
+        soundBank = new PianoSoundBank(this, entries);
+        soundBank.setListener(this);
+    }
+
+    // ---------------------------------------------------------------- 键盘与音源
+
+    @Override
+    public void onKeyPressed(@NonNull String note, int pointerId) {
+        if (recorder.isRecording()) {
+            recorder.noteOn(note, pointerId);
+        }
+        int streamId = soundBank.play(note);
+        if (streamId != 0) {
+            pointerStreams.put(pointerId, streamId);
+        }
+        Log.d(TAG, "按下：" + note + " 触点=" + pointerId + " stream=" + streamId);
+    }
+
+    @Override
+    public void onKeyReleased(@NonNull String note, int pointerId) {
+        Integer streamId = pointerStreams.remove(pointerId);
+        if (streamId != null) {
+            soundBank.stop(streamId);
+        }
+        if (recorder.isRecording()) {
+            recorder.noteOff(pointerId);
+        }
+        Log.d(TAG, "松开：" + note + " 触点=" + pointerId + " stream="
+                + (streamId == null ? "-" : streamId));
+    }
+
+    @Override
+    public void onKeyUnavailable(@NonNull String note) {
+        Toast.makeText(this, getString(R.string.key_not_ready, note), Toast.LENGTH_SHORT).show();
+        Log.w(TAG, "键未就绪，忽略触摸：" + note);
+    }
+
+    @Override
+    public void onReadinessChanged(int readyCount, int totalCount) {
+        pianoView.setReadyNotes(soundBank.readyNotes());
+        if (audioTableMissing) {
+            return;
+        }
+        if (totalCount > 0 && readyCount >= totalCount) {
+            audioStatusView.setText(getString(R.string.audio_ready, readyCount, totalCount));
+        } else {
+            audioStatusView.setText(getString(R.string.audio_loading, readyCount, totalCount));
+        }
+    }
+
+    @Override
+    public void onLoadFailed(@NonNull String note) {
+        String message = getString(R.string.audio_load_failed, note);
+        Toast.makeText(this, message, Toast.LENGTH_SHORT).show();
+        Log.e(TAG, message);
+    }
+
+    // ---------------------------------------------------------------- 录制
+
+    private void toggleRecording() {
+        if (recorder.isRecording()) {
+            finishRecording(false);
+        } else {
+            startRecording();
+        }
+    }
+
+    private void startRecording() {
+        if (playback.isPlaying()) {
+            playback.stop();
+        }
+        recorder.start();
+        updateRecordButton();
+        uiHandler.removeCallbacks(recordTick);
+        uiHandler.post(recordTick);
+        Log.i(TAG, "开始录制，建立单调时间基准");
+    }
+
+    /** @param fromBackground 切后台触发的收尾，不再弹保存框 */
+    private void finishRecording(boolean fromBackground) {
+        if (!recorder.isRecording()) {
+            return;
+        }
+        uiHandler.removeCallbacks(recordTick);
+        List<NoteEvent> take = recorder.finish();
+        updateRecordButton();
+
+        if (take.isEmpty()) {
+            setStatus(R.string.status_empty_record);
+            Log.w(TAG, "结束录制：没有事件，保留上一次作品");
+            return;
+        }
+
+        lastTake = take;
+        long duration = maxEnd(take);
+        int messageRes = fromBackground
+                ? R.string.status_recording_background : R.string.status_recorded;
+        setStatus(getString(messageRes, take.size(), formatDuration(duration)));
+        Log.i(TAG, "结束录制：事件数=" + take.size() + "，时长=" + duration + "ms");
+
+        if (!fromBackground) {
+            promptSaveTake();
+        }
+    }
+
+    private void updateRecordButton() {
+        recordButton.setText(recorder.isRecording()
+                ? R.string.btn_record_stop : R.string.btn_record_start);
+    }
+
+    // ---------------------------------------------------------------- 作品存取
+
+    private void promptSaveTake() {
+        if (lastTake.isEmpty()) {
+            setStatus(R.string.status_no_take);
+            return;
+        }
+        View content = getLayoutInflater().inflate(R.layout.dialog_save_work, null);
+        EditText nameInput = content.findViewById(R.id.et_work_name);
+        String defaultName = getString(R.string.default_work_name,
+                new SimpleDateFormat(TIME_PATTERN, Locale.CHINA).format(new Date()));
+        nameInput.setText(defaultName);
+        nameInput.setSelection(defaultName.length());
+
+        new AlertDialog.Builder(this)
+                .setTitle(R.string.dialog_save_title)
+                .setMessage(R.string.dialog_save_message)
+                .setView(content)
+                .setPositiveButton(R.string.dialog_ok,
+                        (dialog, which) -> saveTake(nameInput.getText().toString()))
+                .setNegativeButton(R.string.dialog_cancel, null)
+                .show();
+    }
+
+    private void saveTake(@Nullable String rawName) {
+        String name = rawName == null ? "" : rawName.trim();
+        if (name.isEmpty()) {
+            setStatus(R.string.invalid_name_empty);
+            return;
+        }
+        if (!isValidWorkName(name)) {
+            setStatus(R.string.invalid_name_chars);
+            return;
+        }
+        List<NoteEvent> take = new ArrayList<>(lastTake);
+        repository.save(name, take,
+                savedName -> {
+                    setStatus(getString(R.string.status_saved, savedName));
+                    refreshWorks(savedName);
+                },
+                error -> setStatus(getString(R.string.status_save_failed, messageOf(error))));
+    }
+
+    private static boolean isValidWorkName(@NonNull String name) {
+        if (name.startsWith(".")) {
+            return false;
+        }
+        String forbidden = "/\\:*?\"<>|";
+        for (int i = 0; i < forbidden.length(); i++) {
+            if (name.indexOf(forbidden.charAt(i)) >= 0) {
+                return false;
+            }
+        }
+        return true;
+    }
+
+    private void refreshWorks(@Nullable String selectName) {
+        String keepName = selectName != null ? selectName : getSelectedWorkName();
+        repository.listWorks(names -> {
+            workNames.clear();
+            workNames.add(getString(R.string.work_sample));
+            workNames.addAll(names);
+            if (workAdapter != null) {
+                workAdapter.notifyDataSetChanged();
+            }
+            if (keepName != null) {
+                int index = workNames.indexOf(keepName);
+                if (index >= 0) {
+                    workSpinner.setSelection(index);
+                    return;
+                }
+            }
+            if (!workNames.isEmpty()) {
+                workSpinner.setSelection(0);
+            }
+        }, error -> setStatus(getString(R.string.status_load_failed, messageOf(error))));
+    }
+
+    @Nullable
+    private String getSelectedWorkName() {
+        int position = workSpinner.getSelectedItemPosition();
+        if (position <= 0 || position >= workNames.size()) {
+            return null;
+        }
+        return workNames.get(position);
+    }
+
+    // ---------------------------------------------------------------- 回放
+
+    private void startPlayback() {
+        if (recorder.isRecording()) {
+            setStatus(R.string.status_need_stop_record);
+            return;
+        }
+        int position = workSpinner.getSelectedItemPosition();
+        setStatus(R.string.status_loading);
+        if (position <= 0) {
+            loadSamplePhraseThenPlay();
+            return;
+        }
+        String name = workNames.get(position);
+        repository.load(name, events -> playEvents(events, name),
+                error -> setStatus(getString(R.string.status_load_failed, messageOf(error))));
+    }
+
+    private void loadSamplePhraseThenPlay() {
+        phraseExecutor.execute(() -> {
+            try {
+                List<NoteEvent> events = SamplePhrase.load(getApplicationContext());
+                uiHandler.post(() -> playEvents(events, getString(R.string.work_sample)));
+            } catch (Exception error) {
+                Log.e(TAG, "读取示例乐句失败", error);
+                uiHandler.post(() -> setStatus(
+                        getString(R.string.status_load_failed, messageOf(error))));
+            }
+        });
+    }
+
+    private void playEvents(@NonNull List<NoteEvent> events, @NonNull String label) {
+        if (events.isEmpty()) {
+            setStatus(R.string.status_empty_work);
+            return;
+        }
+        currentPlayLabel = label;
+        float speed = isHalfSpeed() ? 2f : 1f;
+        playback.play(events, speed);
+        setStatus(getString(R.string.status_playing, label, speedLabel()));
+    }
+
+    private void stopPlaybackByUser() {
+        playback.stop();
+        setStatus(R.string.status_stopped);
+    }
+
+    private void onSpeedChanged() {
+        if (playback.isPlaying()) {
+            playback.stop();
+            setStatus(getString(R.string.status_speed_changed, speedLabel()));
+        }
+    }
+
+    private boolean isHalfSpeed() {
+        return speedGroup.getCheckedRadioButtonId() == R.id.rb_half;
+    }
+
+    @NonNull
+    private String speedLabel() {
+        return getString(isHalfSpeed() ? R.string.speed_half : R.string.speed_normal);
+    }
+
+    @Override
+    public void onNotesChanged(@NonNull Set<String> litNotes) {
+        pianoView.setPlaybackNotes(litNotes);
+    }
+
+    @Override
+    public void onPlaybackFinished() {
+        setStatus(getString(R.string.status_playback_done, currentPlayLabel));
+    }
+
+    // ---------------------------------------------------------------- 生命周期
+
+    @Override
+    protected void onStop() {
+        super.onStop();
+        playback.stop();
+        if (recorder.isRecording()) {
+            finishRecording(true);
+        }
+        pianoView.releaseAllPointers();
+        soundBank.stopAll();
+        pointerStreams.clear();
+        Log.i(TAG, "进入后台：已停音、取消未执行的回放任务");
+    }
+
+    @Override
+    protected void onDestroy() {
+        uiHandler.removeCallbacksAndMessages(null);
+        playback.stop();
+        soundBank.release();
+        repository.shutdown();
+        phraseExecutor.shutdownNow();
+        super.onDestroy();
+    }
+
+    // ---------------------------------------------------------------- 工具方法
+
+    private void setStatus(@StringRes int resId) {
+        statusView.setText(resId);
+    }
+
+    private void setStatus(@NonNull CharSequence text) {
+        statusView.setText(text);
+    }
+
+    @NonNull
+    private static String formatDuration(long durationMs) {
+        return String.format(Locale.CHINA, "%.1f 秒", durationMs / 1000f);
+    }
+
+    private static long maxEnd(@NonNull List<NoteEvent> events) {
+        long max = 0L;
+        for (NoteEvent event : events) {
+            max = Math.max(max, event.getEndMs());
+        }
+        return max;
+    }
+
+    @NonNull
+    private static String messageOf(@NonNull Exception error) {
+        return TextUtils.isEmpty(error.getMessage())
+                ? error.getClass().getSimpleName() : error.getMessage();
+    }
+}

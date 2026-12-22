@@ -1,0 +1,48 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">口袋钢琴</string>
+    <string name="audio_loading">音源加载中 %1$d/%2$d</string>
+    <string name="audio_ready">音源就绪 %1$d/%2$d</string>
+    <string name="audio_load_failed">音源加载失败：%1$s，该键暂不可弹</string>
+    <string name="key_not_ready">该键音源尚未就绪：%1$s</string>
+
+    <string name="btn_record_start">开始录制</string>
+    <string name="btn_record_stop">结束录制</string>
+    <string name="btn_save">保存作品</string>
+    <string name="btn_play">播放</string>
+    <string name="btn_stop">停止</string>
+    <string name="btn_refresh">刷新列表</string>
+    <string name="speed_label">速度</string>
+    <string name="speed_normal">原速</string>
+    <string name="speed_half">半速</string>
+
+    <string name="status_idle">就绪：可多指弹奏，也可开始录制</string>
+    <string name="status_recording">录制中：%1$d 个音符 · %2$s</string>
+    <string name="status_recorded">录制完成：%1$d 个音符 · %2$s</string>
+    <string name="status_recording_background">已切到后台，录制自动结束：%1$d 个音符 · %2$s</string>
+    <string name="status_empty_record">这次没有录到音符，请重试（上一次作品保持不变）</string>
+    <string name="status_loading">正在读取演奏事件…</string>
+    <string name="status_playing">播放中：%1$s · %2$s</string>
+    <string name="status_playback_done">播放结束：%1$s</string>
+    <string name="status_stopped">已停止：声音与待触发事件已清除</string>
+    <string name="status_saved">已保存作品：%1$s</string>
+    <string name="status_save_failed">保存失败：%1$s</string>
+    <string name="status_load_failed">读取失败：%1$s</string>
+    <string name="status_speed_changed">速度已切换为%1$s，请重新按播放</string>
+    <string name="status_no_take">还没有可保存的演奏，请先录制</string>
+    <string name="status_need_stop_record">请先结束录制再播放</string>
+    <string name="status_empty_work">这段作品没有音符</string>
+    <string name="status_audio_missing">音源表读取失败：%1$s</string>
+
+    <string name="work_sample">示例乐句 phrase.json</string>
+    <string name="gesture_tips">提示：多指同时按下可弹和弦；按住滑到别的键是滑奏；回放时琴键会同步亮灭。</string>
+
+    <string name="dialog_save_title">保存作品</string>
+    <string name="dialog_save_message">输入作品名称，同名作品会被覆盖</string>
+    <string name="dialog_name_hint">例如：三指和弦练习</string>
+    <string name="dialog_ok">保存</string>
+    <string name="dialog_cancel">取消</string>
+    <string name="default_work_name">作品-%1$s</string>
+    <string name="invalid_name_empty">名称不能为空</string>
+    <string name="invalid_name_chars">名称不能包含 \ / : * ? &quot; &lt; &gt; |</string>
+</resources>

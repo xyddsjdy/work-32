@@ -1,0 +1,4 @@
+// 根构建脚本：只在根工程声明插件版本，模块内按需应用。
+plugins {
+    id 'com.android.application' version '8.7.3' apply false
+}
